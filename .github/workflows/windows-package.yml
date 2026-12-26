@@ -1,0 +1,93 @@
+name: Windows package
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag matching the CMake project version
+        required: true
+        default: v0.1.0
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: lukka/get-cmake@latest
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.2'
+          arch: win64_msvc2022_64
+
+      - name: Configure
+        run: cmake --preset windows-release -DVIDEODOWNLOADER_DEPLOY_QT=ON
+      - name: Build
+        run: cmake --build --preset windows-release
+      - name: Test
+        run: ctest --test-dir build/windows-release --output-on-failure
+      - name: Test manifest generator
+        run: python -m unittest discover -s tests -p "test_*.py"
+
+      - name: Stage application and Qt runtime
+        run: cmake --install build/windows-release --prefix "$PWD/build/windows-release/stage"
+
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          $version = (Get-Content build/windows-release/package-version.txt -Raw).Trim()
+          $stage = (Resolve-Path build/windows-release/stage).Path
+          $output = New-Item -ItemType Directory -Force build/windows-release/package
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & $compiler "/DAppVersion=$version" "/DStageDir=$stage" "/O$($output.FullName)" packaging/windows/VideoDownloader.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Generate winget manifests
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $version = (Get-Content build/windows-release/package-version.txt -Raw).Trim()
+          python packaging/winget/generate_manifest.py --installer "build/windows-release/package/VideoDownloader-$version-win-x64.exe" --version-file build/windows-release/package-version.txt --tag "$env:RELEASE_TAG" --output build/windows-release/package
+
+      - name: Validate manifest schemas
+        shell: pwsh
+        run: |
+          python -m pip install PyYAML==6.0.2 jsonschema==4.23.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/winget/validate_manifest.py build/windows-release/package/manifests/s/smizu-clang/VideoDownloader
+
+      - name: Validate winget manifests when available
+        shell: pwsh
+        run: |
+          $winget = Get-Command winget -ErrorAction SilentlyContinue
+          if ($winget) {
+            $version = (Get-Content build/windows-release/package-version.txt -Raw).Trim()
+            winget validate --manifest "build/windows-release/package/manifests/s/smizu-clang/VideoDownloader/$version"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            Write-Warning 'winget is unavailable on this runner. Validate the generated manifests on Windows before submission.'
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VideoDownloader-windows-x64
+          path: build/windows-release/package/
+          if-no-files-found: error

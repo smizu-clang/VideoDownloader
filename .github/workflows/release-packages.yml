@@ -1,0 +1,101 @@
+name: Prepare release packages
+
+on:
+  push:
+    branches: [release/prepare]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Tag matching the CMake version
+        required: true
+        default: v0.1.0
+      maintainer_name:
+        description: Public name for the Ubuntu package maintainer
+        required: true
+        default: smizu-clang
+      maintainer_email:
+        description: Public email for the Ubuntu package maintainer
+        required: true
+      ppa_revision:
+        description: PPA revision, increment for a new upload of the same version
+        required: true
+        default: '1'
+
+permissions:
+  contents: read
+
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.values.outputs.tag }}
+      name: ${{ steps.values.outputs.name }}
+      email: ${{ steps.values.outputs.email }}
+      revision: ${{ steps.values.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: values
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          INPUT_NAME: ${{ inputs.maintainer_name }}
+          INPUT_EMAIL: ${{ inputs.maintainer_email }}
+          INPUT_REVISION: ${{ inputs.ppa_revision }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+          from pathlib import Path
+          version = re.search(r'project\s*\(\s*VideoDownloader\s+VERSION\s+(\d+\.\d+\.\d+)', Path('CMakeLists.txt').read_text()).group(1)
+          def author(field):
+              return subprocess.check_output(['git', 'log', '-1', f'--format=%{field}'], text=True).strip()
+          values = {'tag': os.environ.get('INPUT_TAG') or f'v{version}',
+                    'name': os.environ.get('INPUT_NAME') or author('an'),
+                    'email': os.environ.get('INPUT_EMAIL') or author('ae'),
+                    'revision': os.environ.get('INPUT_REVISION') or '1'}
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              for key, value in values.items():
+                  if '\n' in value or '\r' in value:
+                      raise ValueError('Invalid workflow metadata')
+                  print(f'{key}={value}', file=output)
+          PY
+
+  verify:
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    needs: [metadata, verify, ppa]
+    uses: ./.github/workflows/windows-package.yml
+    with:
+      release_tag: ${{ needs.metadata.outputs.tag }}
+
+  ppa:
+    needs: [metadata, verify]
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - name: Install Ubuntu build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y git build-essential debhelper cmake ninja-build qt6-base-dev python3 dpkg-dev
+      - uses: actions/checkout@v6
+      - name: Prepare source tree
+        env:
+          RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+          MAINTAINER_NAME: ${{ needs.metadata.outputs.name }}
+          MAINTAINER_EMAIL: ${{ needs.metadata.outputs.email }}
+          PPA_REVISION: ${{ needs.metadata.outputs.revision }}
+        run: |
+          python3 packaging/ppa/prepare_source.py --output build/ppa --tag "$RELEASE_TAG" --maintainer-name "$MAINTAINER_NAME" --maintainer-email "$MAINTAINER_EMAIL" --revision "$PPA_REVISION"
+      - name: Build source and test binary package
+        env:
+          RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+        run: |
+          cd "build/ppa/videodownloader-${RELEASE_TAG#v}"
+          dpkg-buildpackage -S -us -uc -sa
+          dpkg-buildpackage -b -us -uc
+          mkdir -p ../artifacts
+          find .. -maxdepth 1 -type f \( -name '*.dsc' -o -name '*.tar.gz' -o -name '*.tar.xz' -o -name '*_source.changes' -o -name '*_source.buildinfo' \) -exec cp {} ../artifacts/ \;
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VideoDownloader-ubuntu-resolute-source
+          path: build/ppa/artifacts/
+          if-no-files-found: error

@@ -1,0 +1,14 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@ --buildsystem=cmake+ninja
+
+override_dh_auto_configure:
+	dh_auto_configure -- -DBUILD_TESTING=ON -DVIDEODOWNLOADER_DEPLOY_QT=OFF
+
+override_dh_auto_test:
+	dh_auto_test
+	python3 -m unittest discover -s tests -p 'test_*.py'
+
+override_dh_auto_install:
+	dh_auto_install --destdir=debian/tmp
