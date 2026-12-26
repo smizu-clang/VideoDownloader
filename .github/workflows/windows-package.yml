@@ -79,17 +79,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/winget/validate_manifest.py build/windows-release/package/manifests/s/smizu-clang/VideoDownloader
 
-      - name: Validate winget manifests when available
+      - name: Install current WinGet client
         shell: pwsh
         run: |
-          $winget = Get-Command winget -ErrorAction SilentlyContinue
-          if ($winget) {
-            $version = (Get-Content build/windows-release/package-version.txt -Raw).Trim()
-            winget validate --manifest "build/windows-release/package/manifests/s/smizu-clang/VideoDownloader/$version"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } else {
-            Write-Warning 'winget is unavailable on this runner. Validate the generated manifests on Windows before submission.'
-          }
+          Install-Module Microsoft.WinGet.Client -Scope CurrentUser -Force -AllowClobber -Repository PSGallery
+          Repair-WinGetPackageManager -Latest -Force
+          winget --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Validate winget manifests
+        shell: pwsh
+        run: |
+          $version = (Get-Content build/windows-release/package-version.txt -Raw).Trim()
+          winget validate --manifest "build/windows-release/package/manifests/s/smizu-clang/VideoDownloader/$version"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v4
         with:

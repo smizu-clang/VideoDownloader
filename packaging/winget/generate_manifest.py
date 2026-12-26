@@ -29,7 +29,7 @@ def generate(installer: Path, version_file: Path, tag: str, output: Path) -> Pat
     common = f"PackageIdentifier: {PACKAGE_ID}\nPackageVersion: {version}\n"
 
     def write(suffix: str, manifest_type: str, body: str) -> None:
-        schema = f"https://aka.ms/winget-manifest.{manifest_type.lower()}.{SCHEMA_VERSION}.schema.json"
+        schema = f"https://aka.ms/winget-manifest.{manifest_type}.{SCHEMA_VERSION}.schema.json"
         text = (f"# yaml-language-server: $schema={schema}\n" + common + body +
                 f"ManifestType: {manifest_type}\nManifestVersion: {SCHEMA_VERSION}\n")
         (destination / f"{PACKAGE_ID}{suffix}.yaml").write_text(text, encoding="utf-8", newline="\n")
