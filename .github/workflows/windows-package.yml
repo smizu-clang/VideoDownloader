@@ -28,6 +28,11 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      - uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: '22.1.0'
+          force-url: https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.0/LLVM-22.1.0-win64.exe
+          directory: ${{ runner.temp }}/llvm
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.10.2'
